@@ -667,6 +667,7 @@ const app = document.getElementById("app");
 let compact = false;
 let isCollapsed = false;
 let collapseBusy = false;
+const collapsedWeekDays = new Set();
 let appliedWindowMode = null;
 let pendingWindowMode = null;
 let windowModeTask = Promise.resolve();
@@ -856,8 +857,10 @@ function renderWeekView(todayKey, selectedDate) {
     const list = itemsForDate(d.dateKey);
     const openCnt = list.filter((i) => !i.completed).length;
     const isSel = d.dateKey === selectedDate;
-    html += `<div class="week-day ${isSel ? "sel" : ""} ${d.isToday ? "today" : ""} ${list.length === 0 ? "empty-day" : ""}" data-week-date="${d.dateKey}">
-      <div class="week-day-head" data-act="pick-date" data-date="${d.dateKey}">
+    const isFolded = list.length > 0 && collapsedWeekDays.has(d.dateKey);
+    html += `<div class="week-day ${isSel ? "sel" : ""} ${d.isToday ? "today" : ""} ${list.length === 0 ? "empty-day" : ""} ${isFolded ? "folded" : ""}" data-week-date="${d.dateKey}">
+      <div class="week-day-head" data-act="toggle-week-day" data-date="${d.dateKey}">
+        ${list.length > 0 ? `<span class="wd-chev ${isFolded ? "folded" : ""}">${ICONS.chevron}</span>` : ""}
         <span class="wd">${d.weekday}</span>
         <span class="dt">${d.shortDate}</span>
         ${d.isToday ? `<span class="today-tag">${msg.todayTag}</span>` : ""}
@@ -865,7 +868,7 @@ function renderWeekView(todayKey, selectedDate) {
         ${list.length > 0 ? `<span class="day-badge ${openCnt === 0 ? "all-done" : ""}">${openCnt}/${list.length}</span>` : `<span class="day-empty-hint">${msg.noSchedule}</span>`}
         <button class="icon-btn xs" data-act="quick-add-date" data-date="${d.dateKey}" title="${esc(msg.addToDayTooltip(d.weekday))}">${ICONS.plus}</button>
       </div>`;
-    if (list.length > 0) {
+    if (list.length > 0 && !isFolded) {
       html += `<div class="week-day-items">`;
       list.forEach((it) => (html += rowHtml(it, d.dateKey, "normal", true)));
       html += `</div>`;
@@ -1124,9 +1127,22 @@ app.addEventListener("click", (e) => {
       render();
       break;
     }
+    case "toggle-week-day": {
+      if (dateKey && parseIsoDate(dateKey)) {
+        state.selectedDate = dateKey;
+        if (itemsForDate(dateKey).length > 0) {
+          if (collapsedWeekDays.has(dateKey)) collapsedWeekDays.delete(dateKey);
+          else collapsedWeekDays.add(dateKey);
+        }
+        save();
+        render();
+      }
+      break;
+    }
     case "quick-add-date": {
       if (dateKey && parseIsoDate(dateKey)) {
         state.selectedDate = dateKey;
+        collapsedWeekDays.delete(dateKey);
         focusMain = true;
         save();
         render();
@@ -1318,6 +1334,7 @@ app.addEventListener("drop", (e) => {
 
   e.preventDefault();
   moveItem(payload.id, payload.fromDate, toDate);
+  collapsedWeekDays.delete(toDate);
   state.selectedDate = toDate;
   save();
   render();
@@ -1374,6 +1391,7 @@ function commitMain() {
     const { dateKey, time, title } = parseQuickInput(t, state.selectedDate || todayIso());
     if (!title) return;
     addItem(title, dateKey, time);
+    collapsedWeekDays.delete(dateKey);
     if (dateKey !== state.selectedDate) state.selectedDate = dateKey;
   }
   draft = "";
