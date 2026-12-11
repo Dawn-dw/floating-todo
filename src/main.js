@@ -662,6 +662,7 @@ const ICONS = {
   pinOff: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><line x1="2" y1="2" x2="22" y2="22"/><path d="M12 17v5"/><path d="M9 9v1.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h11"/><path d="M15 9.34V6h1a2 2 0 0 0 0-4H7.89"/></svg>',
   arrowRight: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>',
   clock: '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align:-1px;margin-right:2px"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>',
+  copy: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
   download: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
   upload: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>',
 };
@@ -753,7 +754,7 @@ function rowHtml(it, dateKey, kind, dense = false) {
     kind === "recurring" && it.streak > 0
       ? `<span class="streak-chip" title="已连续 ${it.streak} 天">🔥${it.streak}</span>`
       : "";
-  return `<div class="row ${dense ? "dense" : ""} ${it.completed ? "done" : ""}" data-row="${it.id}">
+  return `<div class="row ${dense ? "dense" : ""} ${it.completed ? "done" : ""}" data-row="${it.id}" data-date="${dateKey}" data-kind="${kind}">
     <div class="check ${it.completed ? "on" : ""}" data-act="${kind === "recurring" ? "rtoggle" : "toggle"}" data-id="${it.id}" data-date="${dateKey}">${it.completed ? ICONS.check : ""}</div>
     <div class="body" data-act="${editAct}" data-id="${it.id}" data-date="${dateKey}">
       <div class="title">${esc(it.title)}${timeChip}${streakChip}</div>
@@ -1207,9 +1208,21 @@ app.addEventListener("click", (e) => {
       render();
       break;
     case "menu":
-      openRowMenu(id, dateKey, el);
+      openRowMenu(id, dateKey, el, "normal");
       break;
   }
+});
+
+/* 右键任务弹出上下文菜单 */
+app.addEventListener("contextmenu", (e) => {
+  if (e.target.closest("input, textarea")) return;
+  const row = e.target.closest(".row[data-row]");
+  if (!row) return;
+  e.preventDefault();
+  const id = row.dataset.row;
+  const dateKey = row.dataset.date;
+  const kind = row.dataset.kind || "normal";
+  openRowMenu(id, dateKey, { x: e.clientX, y: e.clientY }, kind);
 });
 
 app.addEventListener("input", (e) => {
@@ -1308,51 +1321,134 @@ function startRecurEdit(id) {
   render();
 }
 
-/* ---------------- 行浮层菜单 ---------------- */
+/* ---------------- 行浮层菜单与复制 ---------------- */
+
+let toastTimer = null;
+function showToast(msg) {
+  document.querySelector(".toast")?.remove();
+  clearTimeout(toastTimer);
+  const el = document.createElement("div");
+  el.className = "toast";
+  el.textContent = msg;
+  document.body.appendChild(el);
+  toastTimer = setTimeout(() => el.remove(), 1500);
+}
+
+function formatTaskForCopy(it, dateKey, kind) {
+  const lines = [];
+  const meta = [];
+  if (kind === "recurring") {
+    meta.push("每天");
+    if (it.time) meta.push(it.time);
+    if (it.streak > 0) meta.push(`连续${it.streak}天`);
+  } else {
+    if (dateKey) meta.push(dateKey);
+    if (it.time) meta.push(it.time);
+  }
+  lines.push(meta.length ? `${it.title}（${meta.join(" ")}）` : it.title);
+  if (it.detail && it.detail.trim()) {
+    lines.push(it.detail.trim());
+  }
+  return lines.join("\n");
+}
+
+async function copyTask(it, dateKey, kind) {
+  const text = formatTaskForCopy(it, dateKey, kind);
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      throw new Error("clipboard unavailable");
+    }
+    showToast("已复制任务内容");
+  } catch {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.cssText = "position:fixed;opacity:0;pointer-events:none";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+      showToast("已复制任务内容");
+    } catch {
+      showToast("复制失败");
+    }
+  }
+}
 
 function closeMenu() {
   document.querySelector(".menu")?.remove();
   document.querySelector(".menu-mask")?.remove();
 }
 
-function openRowMenu(id, dateKey, anchorEl) {
+function openRowMenu(id, dateKey, anchorOrPoint, kind = "normal") {
   closeMenu();
-  const it = itemsForDate(dateKey).find((i) => i.id === id);
+  const isRecurring = kind === "recurring";
+  const it = isRecurring
+    ? state.recurringItems.find((i) => i.id === id)
+    : itemsForDate(dateKey).find((i) => i.id === id);
   if (!it) return;
-
-  const quickTargets = [
-    { key: dateOffsetKey(0), title: "今天" },
-    { key: dateOffsetKey(1), title: "明天" },
-    { key: dateOffsetKey(2), title: "后天" },
-  ].filter((t) => t.key !== dateKey);
 
   const mask = document.createElement("div");
   mask.className = "menu-mask";
   mask.style.cssText = "position:absolute;inset:0;z-index:55";
   mask.addEventListener("click", closeMenu);
+  mask.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    closeMenu();
+  });
   document.body.appendChild(mask);
 
   const menu = document.createElement("div");
   menu.className = "menu";
-  menu.innerHTML =
-    `<button data-m="edit">${ICONS.pencil}<span>编辑标题</span></button>` +
-    `<button data-m="detail">${ICONS.note}<span>${it.detail ? "编辑详情/日期" : "详情与改期"}</span></button>` +
-    `<button data-m="pin">${ICONS.repeat}<span>设为每天</span></button>` +
-    `<div class="sep"></div>` +
-    quickTargets
-      .map((t) => `<button data-m="move:${t.key}">${ICONS.arrowRight}<span>移到${t.title}</span></button>`)
-      .join("") +
-    `<div class="sep"></div>` +
-    `<button class="danger" data-m="del">${ICONS.trash}<span>删除</span></button>`;
+
+  if (isRecurring) {
+    menu.innerHTML =
+      `<button data-m="copy">${ICONS.copy}<span>复制任务</span></button>` +
+      `<button data-m="redit">${ICONS.pencil}<span>编辑标题</span></button>` +
+      `<button data-m="unpin">${ICONS.pinOff}<span>取消每天</span></button>` +
+      `<div class="sep"></div>` +
+      `<button class="danger" data-m="rdel">${ICONS.trash}<span>删除</span></button>`;
+  } else {
+    const quickTargets = [
+      { key: dateOffsetKey(0), title: "今天" },
+      { key: dateOffsetKey(1), title: "明天" },
+      { key: dateOffsetKey(2), title: "后天" },
+    ].filter((t) => t.key !== dateKey);
+
+    menu.innerHTML =
+      `<button data-m="copy">${ICONS.copy}<span>复制任务</span></button>` +
+      `<button data-m="edit">${ICONS.pencil}<span>编辑标题</span></button>` +
+      `<button data-m="detail">${ICONS.note}<span>${it.detail ? "编辑详情/日期" : "详情与改期"}</span></button>` +
+      `<button data-m="pin">${ICONS.repeat}<span>设为每天</span></button>` +
+      `<div class="sep"></div>` +
+      quickTargets
+        .map((t) => `<button data-m="move:${t.key}">${ICONS.arrowRight}<span>移到${t.title}</span></button>`)
+        .join("") +
+      `<div class="sep"></div>` +
+      `<button class="danger" data-m="del">${ICONS.trash}<span>删除</span></button>`;
+  }
+
   document.body.appendChild(menu);
 
-  const r = anchorEl.getBoundingClientRect();
-  const mw = 160;
-  const mh = menu.offsetHeight;
-  let left = Math.min(r.right - mw, window.innerWidth - mw - 8);
+  const mw = Math.max(156, menu.offsetWidth || 160);
+  const mh = menu.offsetHeight || 200;
+  let left;
+  let top;
+
+  if (anchorOrPoint && typeof anchorOrPoint.getBoundingClientRect === "function") {
+    const r = anchorOrPoint.getBoundingClientRect();
+    left = Math.min(r.right - mw, window.innerWidth - mw - 8);
+    top = r.bottom + 6;
+    if (top + mh > window.innerHeight - 8) top = r.top - mh - 6;
+  } else {
+    const pt = anchorOrPoint || { x: 20, y: 20 };
+    left = Math.min(pt.x, window.innerWidth - mw - 8);
+    top = Math.min(pt.y, window.innerHeight - mh - 8);
+  }
   left = Math.max(8, left);
-  let top = r.bottom + 6;
-  if (top + mh > window.innerHeight - 8) top = r.top - mh - 6;
+  top = Math.max(8, top);
   menu.style.left = left + "px";
   menu.style.top = top + "px";
 
@@ -1361,13 +1457,21 @@ function openRowMenu(id, dateKey, anchorEl) {
     if (!b) return;
     const m = b.dataset.m;
     closeMenu();
-    if (m === "edit") startEdit(id, dateKey);
+    if (m === "copy") copyTask(it, dateKey, kind);
+    else if (m === "edit") startEdit(id, dateKey);
+    else if (m === "redit") startRecurEdit(id);
     else if (m === "detail") openDetailEditor(id, dateKey);
     else if (m === "pin") {
       pinAsRecurring(id, dateKey);
       render();
+    } else if (m === "unpin") {
+      unpinRecurring(id);
+      render();
     } else if (m === "del") {
       deleteItem(id, dateKey);
+      render();
+    } else if (m === "rdel") {
+      deleteRecurring(id);
       render();
     } else if (m.startsWith("move:")) {
       moveItem(id, dateKey, m.slice(5));
