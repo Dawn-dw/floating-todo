@@ -43,8 +43,19 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ github.ref_name }}
-          releaseName: "悬浮待办 ${{ github.ref_name }}"
-          releaseBody: "下载下方对应平台安装包。macOS 首次打开若提示「已损坏」或「身份不明的开发者」，请见 README 的安装说明。Windows 首次运行若被 SmartScreen 拦截，点「更多信息 → 仍要运行」即可。"
+          releaseName: "Floating Todo · 悬浮待办 ${{ github.ref_name }}"
+          releaseBody: |
+            ## What's New / 更新亮点
+            - **Hybrid MCP Server (18 Tools + 5 Resources)**: Embedded Streamable HTTP (`127.0.0.1:21789/mcp`) + standalone zero-dependency Node.js `stdio` MCP (`mcp-server/index.js`) with live desktop UI sync.
+            - **Day / Week / Month Calendar Views**: Full `YYYY-MM-DD` schedule management, Mon–Sun week list, 7-column month calendar grid, and enhanced natural-language date parsing.
+            - **Floating Orb Collapse / Expand**: Collapse the window into a draggable floating icon orb with live badge and click to restore exact previous size.
+            - **Right-Click Context Menu & Copy Task**: Right-click any task to copy full task details, edit, reschedule, pin as daily habit, or delete.
+            - **Multilingual UI**: Switch between Chinese, English, Japanese, and Korean in Settings.
+
+            ---
+            Download the installer for your platform below.
+            - **macOS**: If warned about an unsigned app, right-click → Open, or run `sudo xattr -dr com.apple.quarantine "/Applications/悬浮待办.app"`.
+            - **Windows**: If SmartScreen appears, click **More info → Run anyway**.
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
