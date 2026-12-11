@@ -1436,6 +1436,10 @@ function openRowMenu(id, dateKey, anchorOrPoint, kind = "normal") {
       { key: dateOffsetKey(2), title: msg.dayAfterTomorrow },
     ].filter((t) => t.key !== dateKey);
 
+    const curDt = parseIsoDate(dateKey) || toLocalDate();
+    const nextWeekKey = formatIsoDate(addDays(curDt, 7));
+    const lastWeekKey = formatIsoDate(addDays(curDt, -7));
+
     menu.innerHTML =
       `<button data-m="copy">${ICONS.copy}<span>${msg.menuCopy}</span></button>` +
       `<button data-m="edit">${ICONS.pencil}<span>${msg.menuEditTitle}</span></button>` +
@@ -1445,6 +1449,8 @@ function openRowMenu(id, dateKey, anchorOrPoint, kind = "normal") {
       quickTargets
         .map((t) => `<button data-m="move:${t.key}">${ICONS.arrowRight}<span>${msg.menuMoveTo(t.title)}</span></button>`)
         .join("") +
+      `<button data-m="move:${nextWeekKey}">${ICONS.arrowRight}<span>${msg.menuMoveNextWeek}</span></button>` +
+      `<button data-m="move:${lastWeekKey}">${ICONS.arrowRight}<span>${msg.menuMoveLastWeek}</span></button>` +
       `<div class="sep"></div>` +
       `<button class="danger" data-m="del">${ICONS.trash}<span>${msg.menuDelete}</span></button>`;
   }
