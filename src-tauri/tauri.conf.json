@@ -25,6 +25,7 @@
         "alwaysOnTop": true,
         "skipTaskbar": true,
         "shadow": false,
+        "dragDropEnabled": false,
         "center": false,
         "x": 1100,
         "y": 80

@@ -476,6 +476,25 @@ button {
 .row.dense .title {
   font-size: 13px;
 }
+.row.draggable-row {
+  cursor: grab;
+}
+.row.draggable-row:active {
+  cursor: grabbing;
+}
+.row.dragging {
+  opacity: 0.42;
+  outline: 1.5px dashed var(--accent);
+}
+.week-day.drop-over {
+  border-color: var(--accent);
+  background: rgba(21, 115, 255, 0.16);
+  box-shadow: 0 0 0 2px rgba(21, 115, 255, 0.22);
+}
+.mg-cell.drop-over {
+  background: rgba(21, 115, 255, 0.28);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
 .dense-list {
   gap: 4px;
 }

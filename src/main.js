@@ -754,7 +754,8 @@ function rowHtml(it, dateKey, kind, dense = false) {
     kind === "recurring" && it.streak > 0
       ? `<span class="streak-chip" title="${esc(msg.streakTooltip(it.streak))}">🔥${it.streak}</span>`
       : "";
-  return `<div class="row ${dense ? "dense" : ""} ${it.completed ? "done" : ""}" data-row="${it.id}" data-date="${dateKey}" data-kind="${kind}">
+  const draggableAttr = dense && kind === "normal" && !compact ? ' draggable="true"' : "";
+  return `<div class="row ${dense ? "dense" : ""} ${draggableAttr ? "draggable-row" : ""} ${it.completed ? "done" : ""}" data-row="${it.id}" data-date="${dateKey}" data-kind="${kind}"${draggableAttr}>
     <div class="check ${it.completed ? "on" : ""}" data-act="${kind === "recurring" ? "rtoggle" : "toggle"}" data-id="${it.id}" data-date="${dateKey}">${it.completed ? ICONS.check : ""}</div>
     <div class="body" data-act="${editAct}" data-id="${it.id}" data-date="${dateKey}">
       <div class="title">${esc(it.title)}${timeChip}${streakChip}</div>
@@ -855,7 +856,7 @@ function renderWeekView(todayKey, selectedDate) {
     const list = itemsForDate(d.dateKey);
     const openCnt = list.filter((i) => !i.completed).length;
     const isSel = d.dateKey === selectedDate;
-    html += `<div class="week-day ${isSel ? "sel" : ""} ${d.isToday ? "today" : ""} ${list.length === 0 ? "empty-day" : ""}">
+    html += `<div class="week-day ${isSel ? "sel" : ""} ${d.isToday ? "today" : ""} ${list.length === 0 ? "empty-day" : ""}" data-week-date="${d.dateKey}">
       <div class="week-day-head" data-act="pick-date" data-date="${d.dateKey}">
         <span class="wd">${d.weekday}</span>
         <span class="dt">${d.shortDate}</span>
@@ -1239,6 +1240,95 @@ app.addEventListener("contextmenu", (e) => {
   const dateKey = row.dataset.date;
   const kind = row.dataset.kind || "normal";
   openRowMenu(id, dateKey, { x: e.clientX, y: e.clientY }, kind);
+});
+
+/* 周视图（及月历格子）拖拽任务跨天改期 */
+let dragPayload = null;
+let currentDropTarget = null;
+
+function clearDragState() {
+  if (currentDropTarget) {
+    currentDropTarget.classList.remove("drop-over");
+    currentDropTarget = null;
+  }
+  document.querySelectorAll(".row.dragging").forEach((el) => el.classList.remove("dragging"));
+  dragPayload = null;
+}
+
+app.addEventListener("dragstart", (e) => {
+  if (e.target.closest(".check, button, a, input, textarea")) {
+    e.preventDefault();
+    return;
+  }
+  const row = e.target.closest(".row.draggable-row[data-row]");
+  if (!row) return;
+  const id = row.dataset.row;
+  const fromDate = row.dataset.date;
+  if (!id || !fromDate) return;
+
+  dragPayload = { id, fromDate };
+  row.classList.add("dragging");
+  try {
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", JSON.stringify(dragPayload));
+  } catch {}
+});
+
+app.addEventListener("dragover", (e) => {
+  if (!dragPayload) return;
+  const target = e.target.closest(".week-day[data-week-date], .mg-cell[data-date]");
+  if (!target) {
+    if (currentDropTarget) {
+      currentDropTarget.classList.remove("drop-over");
+      currentDropTarget = null;
+    }
+    return;
+  }
+  const targetDate = target.dataset.weekDate || target.dataset.date;
+  if (!targetDate) return;
+
+  e.preventDefault();
+  try {
+    e.dataTransfer.dropEffect = "move";
+  } catch {}
+
+  if (currentDropTarget !== target) {
+    if (currentDropTarget) currentDropTarget.classList.remove("drop-over");
+    currentDropTarget = target;
+    if (targetDate !== dragPayload.fromDate) {
+      target.classList.add("drop-over");
+    }
+  }
+});
+
+app.addEventListener("drop", (e) => {
+  if (!dragPayload) return;
+  const target = e.target.closest(".week-day[data-week-date], .mg-cell[data-date]");
+  let payload = dragPayload;
+  if (!payload) {
+    try {
+      payload = JSON.parse(e.dataTransfer.getData("text/plain"));
+    } catch {}
+  }
+  clearDragState();
+  if (!target || !payload) return;
+
+  const toDate = target.dataset.weekDate || target.dataset.date;
+  if (!toDate || toDate === payload.fromDate) return;
+
+  e.preventDefault();
+  moveItem(payload.id, payload.fromDate, toDate);
+  state.selectedDate = toDate;
+  save();
+  render();
+
+  const dt = parseIsoDate(toDate);
+  const label = dt ? `${weekdayZh(dt)} (${formatShortZh(toDate)})` : toDate;
+  showToast(L().toastMoved(label));
+});
+
+app.addEventListener("dragend", () => {
+  clearDragState();
 });
 
 app.addEventListener("input", (e) => {
