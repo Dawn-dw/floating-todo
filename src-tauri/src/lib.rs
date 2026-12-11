@@ -1,11 +1,12 @@
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Emitter, Manager, State,
+    AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, Position, Size,
+    State,
 };
 use tauri_plugin_dialog::DialogExt;
 
@@ -19,9 +20,19 @@ mod windows_desktop;
 use mcp_http::{McpServerManager, McpServerStatus};
 use todo_store::{SharedStore, DEFAULT_MCP_PORT};
 
+const ORB_LOGICAL_SIZE: f64 = 72.0;
+
+#[derive(Clone, Copy)]
+struct SavedBounds {
+    size: PhysicalSize<u32>,
+    position: PhysicalPosition<i32>,
+}
+
 struct AppRuntime {
     store: Arc<SharedStore>,
     mcp: Arc<McpServerManager>,
+    saved_bounds: Mutex<Option<SavedBounds>>,
+    collapsed: Mutex<bool>,
 }
 
 fn resolve_data_path(app: &AppHandle) -> PathBuf {
@@ -88,6 +99,105 @@ fn configure_mcp_server(
         return Err("MCP 端口需要在 1024 - 65535 之间".to_string());
     }
     Ok(runtime.mcp.reconfigure(enabled, port))
+}
+
+/// 折叠为悬浮球或从悬浮球恢复到折叠前的尺寸与位置。
+#[tauri::command]
+fn set_collapsed(
+    app: AppHandle,
+    runtime: State<'_, AppRuntime>,
+    collapsed: bool,
+) -> Result<bool, String> {
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| "main window not found".to_string())?;
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let orb_phys = (ORB_LOGICAL_SIZE * scale).round() as i32;
+
+    let mut is_collapsed = runtime.collapsed.lock().map_err(|e| e.to_string())?;
+    if *is_collapsed == collapsed {
+        return Ok(collapsed);
+    }
+
+    if collapsed {
+        let cur_size = window.outer_size().map_err(|e| e.to_string())?;
+        let cur_pos = window.outer_position().map_err(|e| e.to_string())?;
+        {
+            let mut saved = runtime.saved_bounds.lock().map_err(|e| e.to_string())?;
+            *saved = Some(SavedBounds {
+                size: cur_size,
+                position: cur_pos,
+            });
+        }
+
+        // 将悬浮球锚定在原窗口右上角附近，视觉上自然向右上角收起
+        let orb_x = cur_pos.x + cur_size.width as i32 - orb_phys;
+        let orb_y = cur_pos.y;
+
+        let _ = window.set_resizable(false);
+        let _ = window.set_min_size(Some(Size::Logical(LogicalSize::new(
+            ORB_LOGICAL_SIZE,
+            ORB_LOGICAL_SIZE,
+        ))));
+        window
+            .set_size(Size::Logical(LogicalSize::new(
+                ORB_LOGICAL_SIZE,
+                ORB_LOGICAL_SIZE,
+            )))
+            .map_err(|e| e.to_string())?;
+        let _ = window.set_position(Position::Physical(PhysicalPosition::new(orb_x, orb_y)));
+        *is_collapsed = true;
+    } else {
+        let cur_pos = window
+            .outer_position()
+            .unwrap_or(PhysicalPosition::new(1100, 80));
+        let saved_opt = *runtime.saved_bounds.lock().map_err(|e| e.to_string())?;
+
+        let target_size = saved_opt
+            .map(|b| b.size)
+            .unwrap_or_else(|| {
+                PhysicalSize::new(
+                    (340.0 * scale).round() as u32,
+                    (560.0 * scale).round() as u32,
+                )
+            });
+
+        // 根据悬浮球当前位置反向展开（右上角对齐），并钳制在当前屏幕范围内避免越界
+        let mut target_x = cur_pos.x + orb_phys - target_size.width as i32;
+        let mut target_y = cur_pos.y;
+
+        if let Some(saved) = saved_opt {
+            let expected_orb_x = saved.position.x + saved.size.width as i32 - orb_phys;
+            let expected_orb_y = saved.position.y;
+            if (cur_pos.x - expected_orb_x).abs() <= 4 && (cur_pos.y - expected_orb_y).abs() <= 4 {
+                target_x = saved.position.x;
+                target_y = saved.position.y;
+            }
+        }
+
+        if let Ok(Some(monitor)) = window.current_monitor() {
+            let mpos = monitor.position();
+            let msize = monitor.size();
+            let min_x = mpos.x;
+            let max_x = (mpos.x + msize.width as i32 - target_size.width as i32).max(min_x);
+            let min_y = mpos.y;
+            let max_y = (mpos.y + msize.height as i32 - target_size.height as i32).max(min_y);
+            target_x = target_x.clamp(min_x, max_x);
+            target_y = target_y.clamp(min_y, max_y);
+        }
+
+        let _ = window.set_min_size(Some(Size::Logical(LogicalSize::new(220.0, 180.0))));
+        let _ = window.set_resizable(true);
+        window
+            .set_size(Size::Physical(target_size))
+            .map_err(|e| e.to_string())?;
+        let _ = window.set_position(Position::Physical(PhysicalPosition::new(
+            target_x, target_y,
+        )));
+        *is_collapsed = false;
+    }
+
+    Ok(*is_collapsed)
 }
 
 /// 导出数据到用户选择的文件。
@@ -169,6 +279,7 @@ pub fn run() {
             save_state,
             get_mcp_status,
             configure_mcp_server,
+            set_collapsed,
             export_data,
             import_data,
             set_desktop_mode
@@ -218,7 +329,12 @@ pub fn run() {
                     }
                 });
 
-            app.manage(AppRuntime { store, mcp });
+            app.manage(AppRuntime {
+                store,
+                mcp,
+                saved_bounds: Mutex::new(None),
+                collapsed: Mutex::new(false),
+            });
 
             if let Some(win) = app.get_webview_window("main") {
                 let _ = win.show();

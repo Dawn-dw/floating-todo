@@ -1,4 +1,6 @@
-/* 悬浮待办 · 跨平台前端逻辑 (Tauri v2 + 原生 JS · 天/周/月日历规划 + MCP 实时同步) */
+/* 悬浮待办 · 跨平台前端逻辑 (Tauri v2 + 原生 JS · 天/周/月日历规划 + 多语言 + MCP 实时同步) */
+
+import { getMessages, LANG_LABELS, normalizeLang, SUPPORTED_LANGS } from "./i18n.js";
 
 const TAURI = window.__TAURI__;
 const appWindow = TAURI?.window?.getCurrentWindow?.();
@@ -16,12 +18,11 @@ async function openExternal(url) {
 /* ---------------- 日期工具 ---------------- */
 
 const DAYS = ["today", "tomorrow", "dayAfterTomorrow"];
-const DAY_TITLE = { today: "今天", tomorrow: "明天", dayAfterTomorrow: "后天" };
-const WEEKDAYS = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
-const WEEKDAY_SHORT = ["一", "二", "三", "四", "五", "六", "日"];
 const WEEKDAY_CHAR = { 一: 0, 二: 1, 三: 2, 四: 3, 五: 4, 六: 5, 日: 6, 天: 6 };
 const STORAGE_KEY = "floating-todo/snapshot";
 const DEFAULT_MCP_PORT = 21789;
+
+const L = () => getMessages(state?.settings?.language);
 
 const uid = () =>
   crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random());
@@ -79,7 +80,7 @@ function weekdayFromMonday(d) {
 }
 
 function weekdayZh(d) {
-  return WEEKDAYS[weekdayFromMonday(d)];
+  return L().weekdays[weekdayFromMonday(d)];
 }
 
 function weekStartFor(d) {
@@ -89,14 +90,15 @@ function weekStartFor(d) {
 function getWeekDates(anchorDate) {
   const start = weekStartFor(anchorDate);
   const today = toLocalDate();
+  const msg = L();
   return Array.from({ length: 7 }, (_, i) => {
     const dt = addDays(start, i);
     return {
       date: dt,
       dateKey: formatIsoDate(dt),
-      weekday: WEEKDAYS[i],
+      weekday: msg.weekdays[i],
       shortDate: `${dt.getMonth() + 1}/${dt.getDate()}`,
-      label: `${dt.getMonth() + 1}月${dt.getDate()}日`,
+      label: msg.formatShortDate(dt),
       isToday: dayDeltaDate(dt, today) === 0,
     };
   });
@@ -125,18 +127,19 @@ function getMonthGrid(year, month) {
 function formatShortZh(dateKey) {
   const d = parseIsoDate(dateKey);
   if (!d) return dateKey;
-  return `${d.getMonth() + 1}月${d.getDate()}日`;
+  return L().formatShortDate(d);
 }
 
 function friendlyDateLabel(dateKey) {
   const d = parseIsoDate(dateKey);
   if (!d) return dateKey;
+  const msg = L();
   const delta = dayDeltaDate(toLocalDate(), d);
-  if (delta === 0) return "今天";
-  if (delta === 1) return "明天";
-  if (delta === 2) return "后天";
-  if (delta === -1) return "昨天";
-  return `${d.getMonth() + 1}月${d.getDate()}日`;
+  if (delta === 0) return msg.today;
+  if (delta === 1) return msg.tomorrow;
+  if (delta === 2) return msg.dayAfterTomorrow;
+  if (delta === -1) return msg.yesterday;
+  return msg.formatShortDate(d);
 }
 
 function dateOffsetKey(offset) {
@@ -144,8 +147,7 @@ function dateOffsetKey(offset) {
 }
 
 function dateLabelOffset(offset) {
-  const d = addDays(toLocalDate(), offset);
-  return `${d.getMonth() + 1}月${d.getDate()}日`;
+  return L().formatShortDate(addDays(toLocalDate(), offset));
 }
 
 function nowHHMM() {
@@ -253,6 +255,7 @@ function defaultState() {
       showOnDesktop: false,
       opacity: 0.78,
       appearance: "system",
+      language: "zh-CN",
       customBg: null,
       memoEnabled: false,
       clickThrough: false,
@@ -318,6 +321,7 @@ function normalizeAndSyncState(st) {
     dayAfterTomorrow: [...(st.itemsByDate[d2] || [])],
   };
 
+  st.settings.language = normalizeLang(st.settings.language);
   if (isWindows && st.settings.showOnDesktop) st.settings.alwaysOnTop = false;
   return st;
 }
@@ -445,10 +449,6 @@ function incompleteCountForDate(dateKey = state.selectedDate) {
   return itemsForDate(dateKey).filter((i) => !i.completed).length;
 }
 
-function completedCountForDate(dateKey = state.selectedDate) {
-  return itemsForDate(dateKey).filter((i) => i.completed).length;
-}
-
 function addItem(title, dateKey = state.selectedDate, time = null) {
   const t = title.trim();
   if (!t) return null;
@@ -525,14 +525,6 @@ function moveItem(id, fromDateKey, toDateKey) {
   const dst = state.itemsByDate[toDateKey] || [];
   dst.unshift(it);
   state.itemsByDate[toDateKey] = stableSort(dst);
-  save();
-}
-
-function clearCompleted(dateKey) {
-  const arr = state.itemsByDate[dateKey];
-  if (!arr) return;
-  state.itemsByDate[dateKey] = arr.filter((i) => !i.completed);
-  if (state.itemsByDate[dateKey].length === 0) delete state.itemsByDate[dateKey];
   save();
 }
 
@@ -655,6 +647,8 @@ const ICONS = {
   note: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>',
   pencil: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>',
   expand: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
+  collapse: '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>',
+  orbLogo: '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l2.5 2.5L17 8"/><rect x="3" y="3" width="18" height="18" rx="6"/></svg>',
   chevron: '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="6 9 12 15 18 9"/></svg>',
   chevLeft: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4"><polyline points="15 18 9 12 15 6"/></svg>',
   chevRight: '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4"><polyline points="9 18 15 12 9 6"/></svg>',
@@ -671,6 +665,8 @@ const ICONS = {
 
 const app = document.getElementById("app");
 let compact = false;
+let isCollapsed = false;
+let collapseBusy = false;
 let appliedWindowMode = null;
 let pendingWindowMode = null;
 let windowModeTask = Promise.resolve();
@@ -716,6 +712,9 @@ function applyWindowMode() {
 
 function applyWindowChrome() {
   const root = document.documentElement;
+  const msg = L();
+  root.lang = msg.htmlLang;
+  document.title = msg.appTitle;
   root.dataset.theme = state.settings.appearance;
   root.style.setProperty("--opacity", state.settings.opacity);
   if (state.settings.customBg) {
@@ -732,19 +731,20 @@ function applyWindowChrome() {
 }
 
 function rowHtml(it, dateKey, kind, dense = false) {
+  const msg = L();
   const badge = kind === "recurring" && compact ? `<span class="badge">${ICONS.repeat}</span>` : "";
   const detail = !compact && !dense && it.detail ? `<div class="detail">${linkify(it.detail)}</div>` : "";
   let actions = "";
   if (!compact) {
     if (kind === "recurring") {
       actions = `<div class="actions">
-        <button class="icon-btn sm" data-act="unpin" data-id="${it.id}" title="取消每天">${ICONS.pinOff}</button>
-        <button class="icon-btn sm" data-act="rdel" data-id="${it.id}" title="删除">${ICONS.trash}</button>
+        <button class="icon-btn sm" data-act="unpin" data-id="${it.id}" title="${msg.dailyUnpinTooltip}">${ICONS.pinOff}</button>
+        <button class="icon-btn sm" data-act="rdel" data-id="${it.id}" title="${msg.deleteTooltip}">${ICONS.trash}</button>
       </div>`;
     } else {
       actions = `<div class="actions">
-        <button class="icon-btn sm" data-act="menu" data-id="${it.id}" data-date="${dateKey}" title="更多">${ICONS.dots}</button>
-        <button class="icon-btn sm" data-act="del" data-id="${it.id}" data-date="${dateKey}" title="删除">${ICONS.trash}</button>
+        <button class="icon-btn sm" data-act="menu" data-id="${it.id}" data-date="${dateKey}" title="${msg.moreTooltip}">${ICONS.dots}</button>
+        <button class="icon-btn sm" data-act="del" data-id="${it.id}" data-date="${dateKey}" title="${msg.deleteTooltip}">${ICONS.trash}</button>
       </div>`;
     }
   }
@@ -752,7 +752,7 @@ function rowHtml(it, dateKey, kind, dense = false) {
   const timeChip = it.time ? `<span class="time-chip">${ICONS.clock}${it.time}</span>` : "";
   const streakChip =
     kind === "recurring" && it.streak > 0
-      ? `<span class="streak-chip" title="已连续 ${it.streak} 天">🔥${it.streak}</span>`
+      ? `<span class="streak-chip" title="${esc(msg.streakTooltip(it.streak))}">🔥${it.streak}</span>`
       : "";
   return `<div class="row ${dense ? "dense" : ""} ${it.completed ? "done" : ""}" data-row="${it.id}" data-date="${dateKey}" data-kind="${kind}">
     <div class="check ${it.completed ? "on" : ""}" data-act="${kind === "recurring" ? "rtoggle" : "toggle"}" data-id="${it.id}" data-date="${dateKey}">${it.completed ? ICONS.check : ""}</div>
@@ -765,6 +765,7 @@ function rowHtml(it, dateKey, kind, dense = false) {
 }
 
 function renderDayView(todayKey, selectedDate) {
+  const msg = L();
   let html = "";
   const d0 = todayKey;
   const d1 = dateOffsetKey(1);
@@ -773,29 +774,27 @@ function renderDayView(todayKey, selectedDate) {
 
   if (!compact) {
     html += `<div class="day-bar">
-      <button class="icon-btn sm nav-arrow" data-act="shift-day" data-delta="-1" title="前一天">${ICONS.chevLeft}</button>
+      <button class="icon-btn sm nav-arrow" data-act="shift-day" data-delta="-1" title="${msg.prevDay}">${ICONS.chevLeft}</button>
       <div class="day-picker">`;
     [
-      { key: d0, title: "今天", label: dateLabelOffset(0) },
-      { key: d1, title: "明天", label: dateLabelOffset(1) },
-      { key: d2, title: "后天", label: dateLabelOffset(2) },
+      { key: d0, title: msg.today, label: dateLabelOffset(0) },
+      { key: d1, title: msg.tomorrow, label: dateLabelOffset(1) },
+      { key: d2, title: msg.dayAfterTomorrow, label: dateLabelOffset(2) },
     ].forEach((seg) => {
       html += `<div class="day-seg ${selectedDate === seg.key ? "sel" : ""}" data-act="pick-date" data-date="${seg.key}">
         <span class="t">${seg.title}</span><span class="d">${seg.label}</span>
       </div>`;
     });
     html += `</div>
-      <button class="icon-btn sm nav-arrow" data-act="shift-day" data-delta="1" title="后一天">${ICONS.chevRight}</button>
+      <button class="icon-btn sm nav-arrow" data-act="shift-day" data-delta="1" title="${msg.nextDay}">${ICONS.chevRight}</button>
     </div>`;
 
     if (!isQuickThree) {
       const selDt = parseIsoDate(selectedDate);
-      const label = selDt
-        ? `${selDt.getFullYear()}年${selDt.getMonth() + 1}月${selDt.getDate()}日 ${weekdayZh(selDt)}`
-        : selectedDate;
+      const label = selDt ? msg.formatFullDate(selDt, weekdayZh(selDt)) : selectedDate;
       html += `<div class="custom-date-banner">
         <span>${ICONS.calendar} ${label}</span>
-        <button class="link-btn" data-act="go-today">回到今天</button>
+        <button class="link-btn" data-act="go-today">${msg.backToToday}</button>
       </div>`;
     }
   }
@@ -805,14 +804,14 @@ function renderDayView(todayKey, selectedDate) {
 
   if (showRecurring) {
     html += `<div class="recurring"><div class="head">
-      <span class="ic">${ICONS.repeat}</span><span>每天</span><div class="spacer"></div>`;
+      <span class="ic">${ICONS.repeat}</span><span>${msg.dailyTitle}</span><div class="spacer"></div>`;
     if (!compact)
-      html += `<button class="icon-btn sm" data-act="raddtoggle" title="添加每天常驻待办">${ICONS.plus}</button>`;
+      html += `<button class="icon-btn sm" data-act="raddtoggle" title="${msg.dailyAddTooltip}">${ICONS.plus}</button>`;
     html += `</div>`;
     state.recurringItems.forEach((it) => (html += rowHtml(it, todayKey, "recurring")));
     if (!compact && recurringComposerOpen) {
       html += `<div class="composer sm"><span class="ic">${ICONS.repeat}</span>
-        <input id="recur-input" placeholder="添加每天常驻待办" value="${esc(recurDraft)}"/>
+        <input id="recur-input" placeholder="${esc(msg.dailyAddPlaceholder)}" value="${esc(recurDraft)}"/>
         <button class="send" data-act="raddsubmit">${ICONS.arrowUp}</button></div>`;
     }
     html += `</div>`;
@@ -821,8 +820,8 @@ function renderDayView(todayKey, selectedDate) {
   const list = itemsForDate(activeDate);
   if (list.length === 0) {
     const label = friendlyDateLabel(activeDate);
-    const a = showRecurring ? `${label}没有临时待办` : `${label}还没有待办`;
-    const b = showRecurring ? "上方是每天常驻的事" : "写下一件真正要推进的事";
+    const a = showRecurring ? msg.emptyTitleWithRecurring(label) : msg.emptyTitlePlain(label);
+    const b = showRecurring ? msg.emptySubWithRecurring : msg.emptySubPlain;
     html += `<div class="empty"><div class="ic">${ICONS.note}</div><div class="a">${a}</div><div class="b">${b}</div></div>`;
   } else {
     html += `<div class="list">`;
@@ -830,14 +829,11 @@ function renderDayView(todayKey, selectedDate) {
     html += `</div>`;
   }
 
-  if (!compact && completedCountForDate(activeDate) > 0) {
-    html += `<div class="clear-bar"><button data-act="clear" data-date="${activeDate}">${ICONS.trash}<span>清除已完成（${completedCountForDate(activeDate)}）</span></button></div>`;
-  }
-
   return html;
 }
 
 function renderWeekView(todayKey, selectedDate) {
+  const msg = L();
   const selDt = parseIsoDate(selectedDate) || toLocalDate();
   const weekDays = getWeekDates(selDt);
   const currentWeekStart = formatIsoDate(weekStartFor(toLocalDate()));
@@ -846,12 +842,12 @@ function renderWeekView(todayKey, selectedDate) {
 
   const rangeTitle = `${weekDays[0].label} - ${weekDays[6].label}`;
   let html = `<div class="cal-nav">
-    <button class="icon-btn sm" data-act="shift-week" data-delta="-1" title="上一周">${ICONS.chevLeft}</button>
+    <button class="icon-btn sm" data-act="shift-week" data-delta="-1" title="${msg.prevWeek}">${ICONS.chevLeft}</button>
     <div class="cal-nav-title">
       <span>${rangeTitle}</span>
-      ${isCurrentWeek ? `<span class="nav-pill">本周</span>` : `<button class="nav-back" data-act="go-today">回本周</button>`}
+      ${isCurrentWeek ? `<span class="nav-pill">${msg.thisWeek}</span>` : `<button class="nav-back" data-act="go-today">${msg.backToThisWeek}</button>`}
     </div>
-    <button class="icon-btn sm" data-act="shift-week" data-delta="1" title="下一周">${ICONS.chevRight}</button>
+    <button class="icon-btn sm" data-act="shift-week" data-delta="1" title="${msg.nextWeek}">${ICONS.chevRight}</button>
   </div>`;
 
   html += `<div class="week-list">`;
@@ -863,10 +859,10 @@ function renderWeekView(todayKey, selectedDate) {
       <div class="week-day-head" data-act="pick-date" data-date="${d.dateKey}">
         <span class="wd">${d.weekday}</span>
         <span class="dt">${d.shortDate}</span>
-        ${d.isToday ? `<span class="today-tag">今</span>` : ""}
+        ${d.isToday ? `<span class="today-tag">${msg.todayTag}</span>` : ""}
         <div class="spacer"></div>
-        ${list.length > 0 ? `<span class="day-badge ${openCnt === 0 ? "all-done" : ""}">${openCnt}/${list.length}</span>` : `<span class="day-empty-hint">无安排</span>`}
-        <button class="icon-btn xs" data-act="quick-add-date" data-date="${d.dateKey}" title="添加到${d.weekday}">${ICONS.plus}</button>
+        ${list.length > 0 ? `<span class="day-badge ${openCnt === 0 ? "all-done" : ""}">${openCnt}/${list.length}</span>` : `<span class="day-empty-hint">${msg.noSchedule}</span>`}
+        <button class="icon-btn xs" data-act="quick-add-date" data-date="${d.dateKey}" title="${esc(msg.addToDayTooltip(d.weekday))}">${ICONS.plus}</button>
       </div>`;
     if (list.length > 0) {
       html += `<div class="week-day-items">`;
@@ -880,6 +876,7 @@ function renderWeekView(todayKey, selectedDate) {
 }
 
 function renderMonthView(todayKey, selectedDate) {
+  const msg = L();
   const selDt = parseIsoDate(selectedDate) || toLocalDate();
   const year = selDt.getFullYear();
   const month = selDt.getMonth() + 1;
@@ -887,17 +884,16 @@ function renderMonthView(todayKey, selectedDate) {
   const isCurrentMonth = year === now.getFullYear() && month === now.getMonth() + 1;
 
   let html = `<div class="cal-nav">
-    <button class="icon-btn sm" data-act="shift-month" data-delta="-1" title="上个月">${ICONS.chevLeft}</button>
+    <button class="icon-btn sm" data-act="shift-month" data-delta="-1" title="${msg.prevMonth}">${ICONS.chevLeft}</button>
     <div class="cal-nav-title">
-      <span>${year}年 ${month}月</span>
-      ${isCurrentMonth ? `<span class="nav-pill">本月</span>` : `<button class="nav-back" data-act="go-today">回本月</button>`}
+      <span>${msg.formatMonthTitle(year, month)}</span>
+      ${isCurrentMonth ? `<span class="nav-pill">${msg.thisMonth}</span>` : `<button class="nav-back" data-act="go-today">${msg.backToThisMonth}</button>`}
     </div>
-    <button class="icon-btn sm" data-act="shift-month" data-delta="1" title="下个月">${ICONS.chevRight}</button>
+    <button class="icon-btn sm" data-act="shift-month" data-delta="1" title="${msg.nextMonth}">${ICONS.chevRight}</button>
   </div>`;
 
-  // 7列紧凑月历格子
   html += `<div class="month-grid">`;
-  WEEKDAY_SHORT.forEach((w) => (html += `<div class="mg-wd">${w}</div>`));
+  msg.weekdaysShort.forEach((w) => (html += `<div class="mg-wd">${w}</div>`));
   const cells = getMonthGrid(year, month);
   for (const c of cells) {
     const list = itemsForDate(c.dateKey);
@@ -907,8 +903,8 @@ function renderMonthView(todayKey, selectedDate) {
     if (list.length > 0) {
       dots =
         openCnt > 0
-          ? `<span class="mg-dot open" title="${openCnt}项未完成"></span>`
-          : `<span class="mg-dot done" title="已全部完成"></span>`;
+          ? `<span class="mg-dot open"></span>`
+          : `<span class="mg-dot done"></span>`;
     }
     html += `<button class="mg-cell ${c.inMonth ? "" : "other"} ${c.isToday ? "today" : ""} ${isSel ? "sel" : ""}" data-act="pick-date" data-date="${c.dateKey}">
       <span class="num">${c.dayNum}</span>
@@ -917,18 +913,18 @@ function renderMonthView(todayKey, selectedDate) {
   }
   html += `</div>`;
 
-  // 选中日期的日程详情区
   const selList = itemsForDate(selectedDate);
   const selOpen = selList.filter((i) => !i.completed).length;
+  const selShort = formatShortZh(selectedDate);
   html += `<div class="month-agenda">
     <div class="month-agenda-head">
-      <span class="ma-title">${formatShortZh(selectedDate)} ${weekdayZh(selDt)}</span>
-      <span class="ma-count">${selList.length === 0 ? "暂无安排" : `${selOpen} 项未完成 / 共 ${selList.length} 项`}</span>
+      <span class="ma-title">${selShort} ${weekdayZh(selDt)}</span>
+      <span class="ma-count">${selList.length === 0 ? msg.noAgenda : msg.monthAgendaCount(selOpen, selList.length)}</span>
       <div class="spacer"></div>
-      <button class="link-btn" data-act="open-in-day" data-date="${selectedDate}">天视图</button>
+      <button class="link-btn" data-act="open-in-day" data-date="${selectedDate}">${msg.openDayView}</button>
     </div>`;
   if (selList.length === 0) {
-    html += `<div class="month-agenda-empty">在下方输入框直接添加 ${formatShortZh(selectedDate)} 的待办</div>`;
+    html += `<div class="month-agenda-empty">${msg.monthAgendaEmpty(selShort)}</div>`;
   } else {
     html += `<div class="list dense-list">`;
     selList.forEach((it) => (html += rowHtml(it, selectedDate, "normal", true)));
@@ -940,6 +936,7 @@ function renderMonthView(todayKey, selectedDate) {
 }
 
 function computeHeaderStats(todayKey, selectedDate) {
+  const msg = L();
   const mode = compact ? "day" : state.viewMode;
   if (mode === "week") {
     const selDt = parseIsoDate(selectedDate) || toLocalDate();
@@ -948,7 +945,7 @@ function computeHeaderStats(todayKey, selectedDate) {
     for (const d of days) open += incompleteCountForDate(d.dateKey);
     return {
       count: open,
-      sub: open === 0 ? "这一周已经清空" : `本周还有 ${open} 件事`,
+      sub: open === 0 ? msg.subWeekEmpty : msg.subWeekCount(open),
     };
   }
   if (mode === "month") {
@@ -958,9 +955,10 @@ function computeHeaderStats(todayKey, selectedDate) {
     for (const [k, list] of Object.entries(state.itemsByDate)) {
       if (k.startsWith(prefix)) open += list.filter((i) => !i.completed).length;
     }
+    const m = selDt.getMonth() + 1;
     return {
       count: open,
-      sub: open === 0 ? `${selDt.getMonth() + 1}月已经清空` : `${selDt.getMonth() + 1}月还有 ${open} 件事`,
+      sub: open === 0 ? msg.subMonthEmpty(m) : msg.subMonthCount(m, open),
     };
   }
   const active = compact ? todayKey : selectedDate;
@@ -968,7 +966,7 @@ function computeHeaderStats(todayKey, selectedDate) {
   const label = friendlyDateLabel(active);
   return {
     count: open,
-    sub: open === 0 ? `${label}已经清空` : `${label}还有 ${open} 件事`,
+    sub: open === 0 ? msg.subDayEmpty(label) : msg.subDayCount(label, open),
   };
 }
 
@@ -976,7 +974,25 @@ function render() {
   rollOverIfNeeded();
   applyWindowChrome();
 
+  const msg = L();
   const todayKey = todayIso();
+
+  if (isCollapsed) {
+    const todayOpen = incompleteCountForDate(todayKey);
+    const badgeHtml =
+      todayOpen > 0
+        ? `<span class="orb-badge">${todayOpen > 99 ? "99+" : todayOpen}</span>`
+        : `<span class="orb-badge done">${ICONS.check}</span>`;
+    app.innerHTML = `<div class="orb-wrap">
+      <div class="float-orb" id="float-orb" title="${esc(msg.orbTooltip(todayOpen))}">
+        <span class="orb-ic">${ICONS.orbLogo}</span>
+        ${badgeHtml}
+      </div>
+    </div>`;
+    bindOrbInteractions();
+    return;
+  }
+
   const selectedDate = state.selectedDate || todayKey;
   const viewMode = compact ? "day" : state.viewMode || "day";
   const { count: cnt, sub } = computeHeaderStats(todayKey, selectedDate);
@@ -985,16 +1001,17 @@ function render() {
 
   if (!compact) {
     html += `<div class="header">
-      <div class="titles"><h1>悬浮待办</h1><p>${sub}</p></div>
+      <div class="titles"><h1>${msg.appTitle}</h1><p>${sub}</p></div>
       <div class="spacer"></div>
       <div class="count-pill ${cnt === 0 ? "zero" : ""}">${cnt}</div>
-      <button class="icon-btn" data-act="settings" title="设置">${ICONS.gear}</button>
+      <button class="icon-btn" data-act="collapse" title="${msg.collapseTooltip}">${ICONS.collapse}</button>
+      <button class="icon-btn" data-act="settings" title="${msg.settingsTooltip}">${ICONS.gear}</button>
     </div>`;
 
     html += `<div class="view-switcher">
-      <button class="${viewMode === "day" ? "on" : ""}" data-act="view" data-view="day">天</button>
-      <button class="${viewMode === "week" ? "on" : ""}" data-act="view" data-view="week">周</button>
-      <button class="${viewMode === "month" ? "on" : ""}" data-act="view" data-view="month">月</button>
+      <button class="${viewMode === "day" ? "on" : ""}" data-act="view" data-view="day">${msg.viewDay}</button>
+      <button class="${viewMode === "week" ? "on" : ""}" data-act="view" data-view="week">${msg.viewWeek}</button>
+      <button class="${viewMode === "month" ? "on" : ""}" data-act="view" data-view="month">${msg.viewMonth}</button>
     </div>`;
   }
 
@@ -1011,24 +1028,24 @@ function render() {
     const targetLabel = friendlyDateLabel(selectedDate);
     html += `<div class="composer">
       <span class="ic">${editing ? ICONS.pencil : ICONS.plus}</span>
-      <input id="main-input" placeholder="${editing ? "编辑待办标题" : "添加" + targetLabel + "待办（支持 明天/下周三/12月25日）"}" value="${esc(draft)}"/>
+      <input id="main-input" placeholder="${esc(editing ? msg.editTodoPlaceholder : msg.addTodoPlaceholder(targetLabel))}" value="${esc(draft)}"/>
       ${editing ? `<button class="icon-btn sm" data-act="canceledit">${ICONS.x}</button>` : ""}
       <button class="send ${draft.trim() ? "" : "off"}" data-act="submit">${ICONS.arrowUp}</button>
     </div>`;
 
     if (state.settings.memoEnabled) {
       html += `<div class="memo"><div class="head" data-act="memotoggle">
-        <span class="ic">${ICONS.note}</span><span>全局备忘录</span><div class="spacer"></div>
+        <span class="ic">${ICONS.note}</span><span>${msg.memoTitle}</span><div class="spacer"></div>
         <span style="transform:rotate(${state.memo.expanded ? 180 : 0}deg);transition:.2s">${ICONS.chevron}</span></div>`;
       if (state.memo.expanded) {
-        html += `<textarea id="memo-input" placeholder="记录临时想法、链接、会议号">${esc(state.memo.text)}</textarea>`;
+        html += `<textarea id="memo-input" placeholder="${esc(msg.memoPlaceholder)}">${esc(state.memo.text)}</textarea>`;
       }
       html += `</div>`;
     }
   }
 
   if (compact) {
-    html += `<button class="icon-btn expand-btn" data-act="expand" title="放大">${ICONS.expand}</button>`;
+    html += `<button class="icon-btn expand-btn" data-act="expand" title="${msg.expandTooltip}">${ICONS.expand}</button>`;
   }
 
   app.innerHTML = html;
@@ -1172,10 +1189,6 @@ app.addEventListener("click", (e) => {
       unpinRecurring(id);
       render();
       break;
-    case "clear":
-      clearCompleted(dateKey);
-      render();
-      break;
     case "edit":
       startEdit(id, dateKey);
       break;
@@ -1198,6 +1211,9 @@ app.addEventListener("click", (e) => {
       break;
     case "expand":
       expandWindow();
+      break;
+    case "collapse":
+      setCollapsed(true);
       break;
     case "settings":
       openSettings();
@@ -1335,17 +1351,18 @@ function showToast(msg) {
 }
 
 function formatTaskForCopy(it, dateKey, kind) {
+  const msg = L();
   const lines = [];
   const meta = [];
   if (kind === "recurring") {
-    meta.push("每天");
+    meta.push(msg.dailyTitle);
     if (it.time) meta.push(it.time);
-    if (it.streak > 0) meta.push(`连续${it.streak}天`);
+    if (it.streak > 0) meta.push(msg.streakMeta(it.streak));
   } else {
     if (dateKey) meta.push(dateKey);
     if (it.time) meta.push(it.time);
   }
-  lines.push(meta.length ? `${it.title}（${meta.join(" ")}）` : it.title);
+  lines.push(meta.length ? `${it.title} (${meta.join(" ")})` : it.title);
   if (it.detail && it.detail.trim()) {
     lines.push(it.detail.trim());
   }
@@ -1353,6 +1370,7 @@ function formatTaskForCopy(it, dateKey, kind) {
 }
 
 async function copyTask(it, dateKey, kind) {
+  const msg = L();
   const text = formatTaskForCopy(it, dateKey, kind);
   try {
     if (navigator.clipboard?.writeText) {
@@ -1360,7 +1378,7 @@ async function copyTask(it, dateKey, kind) {
     } else {
       throw new Error("clipboard unavailable");
     }
-    showToast("已复制任务内容");
+    showToast(msg.toastCopied);
   } catch {
     try {
       const ta = document.createElement("textarea");
@@ -1370,9 +1388,9 @@ async function copyTask(it, dateKey, kind) {
       ta.select();
       document.execCommand("copy");
       ta.remove();
-      showToast("已复制任务内容");
+      showToast(msg.toastCopied);
     } catch {
-      showToast("复制失败");
+      showToast(msg.toastCopyFailed);
     }
   }
 }
@@ -1384,6 +1402,7 @@ function closeMenu() {
 
 function openRowMenu(id, dateKey, anchorOrPoint, kind = "normal") {
   closeMenu();
+  const msg = L();
   const isRecurring = kind === "recurring";
   const it = isRecurring
     ? state.recurringItems.find((i) => i.id === id)
@@ -1405,29 +1424,29 @@ function openRowMenu(id, dateKey, anchorOrPoint, kind = "normal") {
 
   if (isRecurring) {
     menu.innerHTML =
-      `<button data-m="copy">${ICONS.copy}<span>复制任务</span></button>` +
-      `<button data-m="redit">${ICONS.pencil}<span>编辑标题</span></button>` +
-      `<button data-m="unpin">${ICONS.pinOff}<span>取消每天</span></button>` +
+      `<button data-m="copy">${ICONS.copy}<span>${msg.menuCopy}</span></button>` +
+      `<button data-m="redit">${ICONS.pencil}<span>${msg.menuEditTitle}</span></button>` +
+      `<button data-m="unpin">${ICONS.pinOff}<span>${msg.menuUnpinDaily}</span></button>` +
       `<div class="sep"></div>` +
-      `<button class="danger" data-m="rdel">${ICONS.trash}<span>删除</span></button>`;
+      `<button class="danger" data-m="rdel">${ICONS.trash}<span>${msg.menuDelete}</span></button>`;
   } else {
     const quickTargets = [
-      { key: dateOffsetKey(0), title: "今天" },
-      { key: dateOffsetKey(1), title: "明天" },
-      { key: dateOffsetKey(2), title: "后天" },
+      { key: dateOffsetKey(0), title: msg.today },
+      { key: dateOffsetKey(1), title: msg.tomorrow },
+      { key: dateOffsetKey(2), title: msg.dayAfterTomorrow },
     ].filter((t) => t.key !== dateKey);
 
     menu.innerHTML =
-      `<button data-m="copy">${ICONS.copy}<span>复制任务</span></button>` +
-      `<button data-m="edit">${ICONS.pencil}<span>编辑标题</span></button>` +
-      `<button data-m="detail">${ICONS.note}<span>${it.detail ? "编辑详情/日期" : "详情与改期"}</span></button>` +
-      `<button data-m="pin">${ICONS.repeat}<span>设为每天</span></button>` +
+      `<button data-m="copy">${ICONS.copy}<span>${msg.menuCopy}</span></button>` +
+      `<button data-m="edit">${ICONS.pencil}<span>${msg.menuEditTitle}</span></button>` +
+      `<button data-m="detail">${ICONS.note}<span>${it.detail ? msg.menuEditDetail : msg.menuAddDetail}</span></button>` +
+      `<button data-m="pin">${ICONS.repeat}<span>${msg.menuPinDaily}</span></button>` +
       `<div class="sep"></div>` +
       quickTargets
-        .map((t) => `<button data-m="move:${t.key}">${ICONS.arrowRight}<span>移到${t.title}</span></button>`)
+        .map((t) => `<button data-m="move:${t.key}">${ICONS.arrowRight}<span>${msg.menuMoveTo(t.title)}</span></button>`)
         .join("") +
       `<div class="sep"></div>` +
-      `<button class="danger" data-m="del">${ICONS.trash}<span>删除</span></button>`;
+      `<button class="danger" data-m="del">${ICONS.trash}<span>${msg.menuDelete}</span></button>`;
   }
 
   document.body.appendChild(menu);
@@ -1484,26 +1503,27 @@ function openRowMenu(id, dateKey, anchorOrPoint, kind = "normal") {
 function openDetailEditor(id, dateKey) {
   const it = itemsForDate(dateKey).find((i) => i.id === id);
   if (!it) return;
+  const msg = L();
   const overlay = document.createElement("div");
   overlay.className = "overlay";
   overlay.innerHTML = `<div class="settings" style="margin-top:34px;gap:11px">
-    <h2>待办详情 · ${formatShortZh(dateKey)}</h2>
-    <div><div style="font-size:11px;color:var(--text-secondary);margin-bottom:4px">标题</div>
+    <h2>${msg.detailModalTitle(formatShortZh(dateKey))}</h2>
+    <div><div style="font-size:11px;color:var(--text-secondary);margin-bottom:4px">${msg.fieldTitle}</div>
     <div class="composer sm"><input id="de-title" value="${esc(it.title)}"/></div></div>
     <div class="set-row" style="gap:8px">
       <div style="flex:1">
-        <div style="font-size:11px;color:var(--text-secondary);margin-bottom:4px">日期</div>
+        <div style="font-size:11px;color:var(--text-secondary);margin-bottom:4px">${msg.fieldDate}</div>
         <input type="date" id="de-date" class="field-input" value="${esc(dateKey)}"/>
       </div>
       <div style="width:94px">
-        <div style="font-size:11px;color:var(--text-secondary);margin-bottom:4px">提醒时间</div>
+        <div style="font-size:11px;color:var(--text-secondary);margin-bottom:4px">${msg.fieldTime}</div>
         <input type="time" id="de-time" class="field-input" value="${esc(it.time || "")}"/>
       </div>
     </div>
-    <div><div style="font-size:11px;color:var(--text-secondary);margin-bottom:4px">描述</div>
+    <div><div style="font-size:11px;color:var(--text-secondary);margin-bottom:4px">${msg.fieldDetail}</div>
     <div class="memo"><textarea id="de-detail" style="border-top:none">${esc(it.detail)}</textarea></div></div>
-    <div class="set-row"><button class="link-btn" data-de="cancel">取消</button>
-    <button class="link-btn" style="color:var(--accent);font-weight:600" data-de="save">保存详情</button></div>
+    <div class="set-row"><button class="link-btn" data-de="cancel">${msg.cancel}</button>
+    <button class="link-btn" style="color:var(--accent);font-weight:600" data-de="save">${msg.saveDetail}</button></div>
   </div>`;
   document.body.appendChild(overlay);
   overlay.addEventListener("click", (e) => {
@@ -1533,63 +1553,79 @@ function openDetailEditor(id, dateKey) {
 /* ---------------- 设置面板 ---------------- */
 
 function openSettings() {
+  document.querySelector(".overlay")?.remove();
   const overlay = document.createElement("div");
   overlay.className = "overlay";
   const s = state.settings;
+  const msg = L();
+  const curLang = normalizeLang(s.language);
   const bgHex = s.customBg ? rgbToHex(s.customBg) : "#dceaff";
+  const shortcutText = navigator.platform.includes("Mac") ? "⌘⇧Space" : "Ctrl+Shift+Space";
   overlay.innerHTML = `<div class="settings">
-    <h2>小组件设置</h2>
-    <div class="set-row"><span>始终置顶</span><div class="switch ${s.alwaysOnTop ? "on" : ""}" data-s="alwaysOnTop"></div></div>
-    ${isWindows ? `<div class="set-row"><span>固定在桌面（Win+D 后仍显示）</span><div class="switch ${s.showOnDesktop ? "on" : ""}" data-s="showOnDesktop"></div></div>` : ""}
-    <div class="set-row"><span>鼠标穿透（点击落到下层）</span><div class="switch ${s.clickThrough ? "on" : ""}" data-s="clickThrough"></div></div>
-    <div class="set-row"><span>开机自启动</span><div class="switch" id="autostart-sw" data-s="autostart"></div></div>
-    <div class="set-row"><span>开启备忘录</span><div class="switch ${s.memoEnabled ? "on" : ""}" data-s="memoEnabled"></div></div>
+    <h2>${msg.settingsTitle}</h2>
+    <div>
+      <div style="font-size:13px;font-weight:500;margin-bottom:6px">${msg.setLanguage}</div>
+      <div class="seg-control">
+        ${SUPPORTED_LANGS.map((code) => `<button class="${curLang === code ? "on" : ""}" data-lang="${code}">${LANG_LABELS[code]}</button>`).join("")}
+      </div>
+    </div>
+    <div class="set-row"><span>${msg.setAlwaysOnTop}</span><div class="switch ${s.alwaysOnTop ? "on" : ""}" data-s="alwaysOnTop"></div></div>
+    ${isWindows ? `<div class="set-row"><span>${msg.setDesktopMode}</span><div class="switch ${s.showOnDesktop ? "on" : ""}" data-s="showOnDesktop"></div></div>` : ""}
+    <div class="set-row"><span>${msg.setClickThrough}</span><div class="switch ${s.clickThrough ? "on" : ""}" data-s="clickThrough"></div></div>
+    <div class="set-row"><span>${msg.setAutostart}</span><div class="switch" id="autostart-sw" data-s="autostart"></div></div>
+    <div class="set-row"><span>${msg.setMemoEnabled}</span><div class="switch ${s.memoEnabled ? "on" : ""}" data-s="memoEnabled"></div></div>
     <div class="mcp-box">
-      <div class="set-row"><span>AI MCP 服务（HTTP）</span><div class="switch ${s.mcpEnabled ? "on" : ""}" data-s="mcpEnabled"></div></div>
+      <div class="set-row"><span>${msg.setMcpTitle}</span><div class="switch ${s.mcpEnabled ? "on" : ""}" data-s="mcpEnabled"></div></div>
       <div class="mcp-row">
-        <span style="font-size:12px;color:var(--text-secondary)">端口</span>
+        <span style="font-size:12px;color:var(--text-secondary)">${msg.setMcpPort}</span>
         <div style="display:flex;align-items:center;gap:6px">
           <input type="number" id="mcp-port" class="port-input" min="1024" max="65535" value="${s.mcpPort || DEFAULT_MCP_PORT}"/>
-          <button class="mini-btn" data-s="applyMcpPort">应用</button>
-          <button class="mini-btn" id="mcp-copy-btn" data-s="copyMcpUrl">复制地址</button>
+          <button class="mini-btn" data-s="applyMcpPort">${msg.setMcpApply}</button>
+          <button class="mini-btn" id="mcp-copy-btn" data-s="copyMcpUrl">${msg.setMcpCopy}</button>
         </div>
       </div>
-      <div class="mcp-status" id="mcp-status-text">检查中...</div>
+      <div class="mcp-status" id="mcp-status-text">${msg.mcpChecking}</div>
     </div>
     <div>
-      <div style="font-size:13px;font-weight:500;margin-bottom:6px">外观</div>
+      <div style="font-size:13px;font-weight:500;margin-bottom:6px">${msg.setAppearance}</div>
       <div class="seg-control">
-        <button class="${s.appearance === "system" ? "on" : ""}" data-ap="system">跟随系统</button>
-        <button class="${s.appearance === "light" ? "on" : ""}" data-ap="light">浅色</button>
-        <button class="${s.appearance === "dark" ? "on" : ""}" data-ap="dark">深色</button>
+        <button class="${s.appearance === "system" ? "on" : ""}" data-ap="system">${msg.themeSystem}</button>
+        <button class="${s.appearance === "light" ? "on" : ""}" data-ap="light">${msg.themeLight}</button>
+        <button class="${s.appearance === "dark" ? "on" : ""}" data-ap="dark">${msg.themeDark}</button>
       </div>
     </div>
-    <div class="set-row"><span>背景色</span>
+    <div class="set-row"><span>${msg.setBgColor}</span>
       <div style="display:flex;align-items:center;gap:8px">
         <input type="color" id="bg-color" value="${bgHex}"/>
-        <button class="link-btn" data-s="resetBg" ${s.customBg ? "" : 'style="opacity:.45"'}>恢复默认</button>
+        <button class="link-btn" data-s="resetBg" ${s.customBg ? "" : 'style="opacity:.45"'}>${msg.resetDefault}</button>
       </div>
     </div>
     <div>
-      <div class="set-row"><span>透明度</span><span style="color:var(--text-secondary)">${Math.round(s.opacity * 100)}%</span></div>
+      <div class="set-row"><span>${msg.setOpacity}</span><span style="color:var(--text-secondary)">${Math.round(s.opacity * 100)}%</span></div>
       <input type="range" id="op-range" min="0.2" max="0.95" step="0.01" value="${s.opacity}"/>
     </div>
     <div class="set-row" style="gap:8px">
-      <button class="data-btn" data-s="export">${ICONS.download}<span>导出备份</span></button>
-      <button class="data-btn" data-s="import">${ICONS.upload}<span>导入备份</span></button>
+      <button class="data-btn" data-s="export">${ICONS.download}<span>${msg.exportBackup}</span></button>
+      <button class="data-btn" data-s="import">${ICONS.upload}<span>${msg.importBackup}</span></button>
     </div>
     <div style="font-size:11px;color:var(--text-secondary);line-height:1.6">
-      💡 全局快捷键 <b>${navigator.platform.includes("Mac") ? "⌘⇧Space" : "Ctrl+Shift+Space"}</b> 可在任意应用中唤起并聚焦输入框。<br>
-      📅 顶部支持切换 <b>天 / 周 / 月</b> 规划视图；输入「下周三 14:00 评审」「12月25日 发版」会自动归档到对应日期。<br>
-      🖱️ 开启鼠标穿透后可从<b>托盘菜单「切换鼠标穿透」</b>关回来。
+      ${msg.tipsHtml(shortcutText)}
     </div>
-    <div class="set-row" style="justify-content:flex-end"><button class="link-btn" data-s="close">完成</button></div>
+    <div class="set-row" style="justify-content:flex-end"><button class="link-btn" data-s="close">${msg.done}</button></div>
   </div>`;
   document.body.appendChild(overlay);
 
   overlay.addEventListener("click", (e) => {
     if (e.target === overlay) {
       overlay.remove();
+      return;
+    }
+    const langBtn = e.target.closest("[data-lang]");
+    if (langBtn) {
+      state.settings.language = normalizeLang(langBtn.dataset.lang);
+      save();
+      render();
+      openSettings();
       return;
     }
     const sw = e.target.closest("[data-s]");
@@ -1623,7 +1659,7 @@ function openSettings() {
           applyMcpSettings(overlay);
         } else {
           const st = overlay.querySelector("#mcp-status-text");
-          if (st) st.textContent = "端口需在 1024 - 65535 之间";
+          if (st) st.textContent = L().mcpPortInvalid;
         }
         return;
       } else if (key === "copyMcpUrl") {
@@ -1634,9 +1670,9 @@ function openSettings() {
           .then(() => {
             const btn = overlay.querySelector("#mcp-copy-btn");
             if (btn) {
-              btn.textContent = "已复制";
+              btn.textContent = L().setMcpCopied;
               setTimeout(() => {
-                btn.textContent = "复制地址";
+                btn.textContent = L().setMcpCopy;
               }, 1200);
             }
           })
@@ -1704,20 +1740,21 @@ function openSettings() {
 function renderMcpStatusText(overlay, info) {
   const el = overlay?.querySelector("#mcp-status-text");
   if (!el) return;
+  const msg = L();
   if (!info) {
-    el.textContent = "仅在桌面端运行";
+    el.textContent = msg.mcpDesktopOnly;
     el.className = "mcp-status";
     return;
   }
   if (info.lastError) {
-    el.textContent = `启动失败：${info.lastError}`;
+    el.textContent = msg.mcpFailed(info.lastError);
     el.className = "mcp-status err";
   } else if (info.running) {
-    el.textContent = `运行中 · ${info.url}`;
+    el.textContent = msg.mcpRunning(info.url);
     el.className = "mcp-status ok";
-    el.title = `数据文件：${info.dataPath}`;
+    el.title = msg.mcpDataPathTip(info.dataPath);
   } else {
-    el.textContent = "已关闭（独立 stdio MCP 仍可离线读写数据）";
+    el.textContent = msg.mcpStopped;
     el.className = "mcp-status";
   }
 }
@@ -1841,7 +1878,7 @@ async function checkReminders() {
     if (ok) {
       due.forEach((it) =>
         TAURI.notification.sendNotification({
-          title: "悬浮待办 · 到点提醒",
+          title: L().notifyTitle,
           body: `${it.time}　${it.title}`,
         })
       );
@@ -1849,9 +1886,83 @@ async function checkReminders() {
   }
 }
 
-/* ---------------- 窗口尺寸 / 缩放 ---------------- */
+/* ---------------- 窗口尺寸 / 折叠为悬浮球 / 缩放 ---------------- */
+
+async function setCollapsed(next) {
+  if (collapseBusy || isCollapsed === next) return;
+  collapseBusy = true;
+  try {
+    closeMenu();
+    document.querySelector(".overlay")?.remove();
+    if (next) {
+      isCollapsed = true;
+      document.documentElement.classList.add("collapsed");
+      render();
+      if (TAURI?.core?.invoke) {
+        await TAURI.core.invoke("set_collapsed", { collapsed: true });
+      }
+    } else {
+      if (TAURI?.core?.invoke) {
+        await TAURI.core.invoke("set_collapsed", { collapsed: false });
+      }
+      isCollapsed = false;
+      document.documentElement.classList.remove("collapsed");
+      updateCompact();
+      render();
+    }
+  } catch (err) {
+    console.error("Failed to toggle collapsed state", err);
+    isCollapsed = !next;
+    document.documentElement.classList.toggle("collapsed", isCollapsed);
+    render();
+  } finally {
+    collapseBusy = false;
+  }
+}
+
+function bindOrbInteractions() {
+  const orb = document.getElementById("float-orb");
+  if (!orb) return;
+  let pointerDown = false;
+  let moved = false;
+  let startX = 0;
+  let startY = 0;
+
+  const onMove = (e) => {
+    if (!pointerDown || moved) return;
+    if (Math.hypot(e.clientX - startX, e.clientY - startY) >= 4) {
+      moved = true;
+      cleanup();
+      appWindow?.startDragging().catch(() => {});
+    }
+  };
+  const onUp = () => {
+    const shouldExpand = pointerDown && !moved;
+    cleanup();
+    if (shouldExpand) setCollapsed(false);
+  };
+  const cleanup = () => {
+    pointerDown = false;
+    window.removeEventListener("mousemove", onMove);
+    window.removeEventListener("mouseup", onUp);
+  };
+
+  orb.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    pointerDown = true;
+    moved = false;
+    startX = e.clientX;
+    startY = e.clientY;
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  });
+}
 
 function expandWindow() {
+  if (isCollapsed) {
+    setCollapsed(false);
+    return;
+  }
   if (!appWindow || !TAURI?.window?.LogicalSize) return;
   appWindow.setSize(new TAURI.window.LogicalSize(340, 560)).catch(() => {});
 }
@@ -1864,6 +1975,7 @@ document.querySelectorAll(".resize").forEach((h) => {
 });
 
 function updateCompact() {
+  if (isCollapsed) return;
   const w = window.innerWidth;
   const hh = window.innerHeight;
   const c = w < 300 || hh < 280;
@@ -1879,9 +1991,10 @@ window.addEventListener("resize", updateCompact);
 
 /* ---------------- 全局事件与外部同步 ---------------- */
 
-TAURI?.event?.listen?.("quick-capture", () => {
+TAURI?.event?.listen?.("quick-capture", async () => {
   closeMenu();
   document.querySelector(".overlay")?.remove();
+  if (isCollapsed) await setCollapsed(false);
   if (compact) expandWindow();
   focusMain = true;
   render();

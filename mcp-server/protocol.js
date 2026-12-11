@@ -2,7 +2,7 @@ import http from "node:http";
 import { todayIso, toLocalDate } from "./store.js";
 
 export const SERVER_NAME = "floating-todo";
-export const SERVER_VERSION = "0.5.0";
+export const SERVER_VERSION = "0.5.1";
 export const DEFAULT_PROTOCOL_VERSION = "2025-03-26";
 
 export const TOOLS = [

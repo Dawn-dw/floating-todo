@@ -19,6 +19,9 @@ fn default_opacity() -> f64 {
 fn default_appearance() -> String {
     "system".to_string()
 }
+fn default_language() -> String {
+    "zh-CN".to_string()
+}
 fn default_selected_day() -> String {
     "today".to_string()
 }
@@ -202,6 +205,8 @@ pub struct Settings {
     pub opacity: f64,
     #[serde(default = "default_appearance")]
     pub appearance: String,
+    #[serde(default = "default_language")]
+    pub language: String,
     #[serde(default)]
     pub custom_bg: Option<String>,
     #[serde(default)]
@@ -221,6 +226,7 @@ impl Default for Settings {
             show_on_desktop: false,
             opacity: 0.78,
             appearance: "system".to_string(),
+            language: "zh-CN".to_string(),
             custom_bg: None,
             memo_enabled: false,
             click_through: false,

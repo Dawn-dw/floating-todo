@@ -270,6 +270,7 @@ export function defaultState(now = new Date()) {
       showOnDesktop: false,
       opacity: 0.78,
       appearance: "system",
+      language: "zh-CN",
       customBg: null,
       memoEnabled: false,
       clickThrough: false,
